@@ -60,7 +60,7 @@ set(DISABLE_CUSTOM_ALLOCATOR ON)
 set(ENABLE_OBJECT_STREAM OFF)
 
 # Use 32-bit object layers to support more bits in ObjectLayerPairFilterMask
-set(OBJECT_LAYER_BITS 32)
+set(OBJECT_LAYER_BITS 32 CACHE STRING "Number of bits in ObjectLayer" FORCE) # Jolt master declares it as a cache variable (default 16), which would override a plain set()
 
 # Enable multi threading
 if (ENABLE_MULTI_THREADING)
@@ -77,7 +77,11 @@ if (ENABLE_MULTI_THREADING)
 else()
 	set(MULTI_THREADED_FLAG "")
 	set(ENVIRONMENT_FLAG -s ENVIRONMENT=web,node,worker)
-	set(OUTPUT_BASE_NAME "${OUTPUT_FOLDER}jolt-physics")
+	if (ENABLE_SIMD)
+		set(OUTPUT_BASE_NAME "${OUTPUT_FOLDER}jolt-physics.simd")
+	else()
+		set(OUTPUT_BASE_NAME "${OUTPUT_FOLDER}jolt-physics")
+	endif()
 	# Tried to keep this multi-platform since windows/mac/linux all treat -i different,
 	# though this creates extra backup file in a non-tracked folder.
 	# Removing 'thread_local' from the generated binding code fixes a small 'residual' allocation
@@ -101,8 +105,9 @@ endif()
 include(FetchContent)
 FetchContent_Declare(
         JoltPhysics
-        GIT_REPOSITORY "https://github.com/jrouwe/JoltPhysics"
-        GIT_TAG "v5.6.0"
+        # Brickwright fork: upstream master 01adafb + gear ratio fix + GearMeshConstraint + CCD bounce fix + RackMeshConstraint (branch brickwright/gear-mesh-master)
+        GIT_REPOSITORY "https://github.com/CrispStrobe/JoltPhysics"
+        GIT_TAG "b6c1e2ada2b34be610c7a4c91bdd2127e3cc69ec"
 		SOURCE_SUBDIR "Build"
 )
 FetchContent_MakeAvailable(JoltPhysics)
@@ -193,7 +198,7 @@ if ("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
 	set(JOLT_IDL_FILE ${JOLT_IDL_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/JoltJS-DebugRenderer.idl )
 	set(EMCC_GLUE_ARGS
 		${EMCC_GLUE_ARGS}
-		-DJPH_DEBUG_RENDERER -DJPH_PROFILE_ENABLED -D_DEBUG)
+		-DJPH_DEBUG_RENDERER -DJPH_PROFILE_ENABLED -D_DEBUG -DJPH_DEBUG) # Jolt master: JPH_DEBUG is a target define, no longer derived from NDEBUG
 elseif ("${CMAKE_BUILD_TYPE}" STREQUAL "Release")
 	set(JOLT_IDL_FILE ${JOLT_IDL_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/JoltJS-DebugRenderer.idl )
 	set(EMCC_GLUE_ARGS
@@ -239,13 +244,15 @@ add_custom_command(
 	VERBATIM)
 add_custom_target(jolt-bindings ALL DEPENDS glue.js glue.o ${JOLT_TYPING})
 
+# Explicit target/file dependencies also invalidate links when the archive or
+# generated glue changes; TARGET_FILE in COMMAND alone only orders the build.
 if (NOT BUILD_WASM_COMPAT_ONLY)
 	if (NOT ENABLE_MULTI_THREADING # Not compatible with multi threading due to error: 'void wasm::I64ToI32Lowering::visitStore(Store *): Assertion `!curr->isAtomic && "atomic store not implemented"' failed.'
 		AND NOT ENABLE_SIMD) # Not compatible with SIMD due to error: 'unhandled unaligned load'
 		add_custom_command(
 			OUTPUT ${OUTPUT_BASE_NAME}.js
 			COMMAND em++ glue.o $<TARGET_FILE:Jolt> ${EMCC_JS_ARGS} -o ${OUTPUT_BASE_NAME}.js
-			DEPENDS jolt-bindings ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
+			DEPENDS jolt-bindings glue.o glue.js ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
 			COMMENT "Building JoltPhysics.js javascript"
 			VERBATIM)
 		add_custom_target(jolt-javascript ALL DEPENDS ${OUTPUT_BASE_NAME}.js)
@@ -254,16 +261,30 @@ if (NOT BUILD_WASM_COMPAT_ONLY)
 	add_custom_command(
 		OUTPUT ${OUTPUT_BASE_NAME}.wasm.js ${OUTPUT_BASE_NAME}.wasm.wasm
 		COMMAND em++ glue.o $<TARGET_FILE:Jolt> ${EMCC_WASM_ARGS} -o ${OUTPUT_BASE_NAME}.wasm.js
-		DEPENDS jolt-bindings ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
+		DEPENDS jolt-bindings glue.o glue.js ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
 		COMMENT "Building JoltPhysics.js webassembly"
 		VERBATIM)
+	if (ENABLE_MULTI_THREADING)
+		add_custom_command(
+			OUTPUT ${OUTPUT_BASE_NAME}.wasm.js ${OUTPUT_BASE_NAME}.wasm.wasm APPEND
+			COMMAND ${PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/brickwright/fix-node-pthread-footer.py ${OUTPUT_BASE_NAME}.wasm.js
+			DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/brickwright/fix-node-pthread-footer.py
+			VERBATIM)
+	endif()
 	add_custom_target(jolt-wasm ALL DEPENDS ${OUTPUT_BASE_NAME}.wasm.js ${OUTPUT_BASE_NAME}.wasm.wasm)
 endif()
 
 add_custom_command(
 	OUTPUT ${OUTPUT_BASE_NAME}.wasm-compat.js
 	COMMAND em++ glue.o $<TARGET_FILE:Jolt> ${EMCC_WASM_COMPAT_ARGS} -o ${OUTPUT_BASE_NAME}.wasm-compat.js
-	DEPENDS jolt-bindings ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
+	DEPENDS jolt-bindings glue.o glue.js ${JOLT_FRONT_MATTER_FILE} ${JOLT_TARGETS} ${JOLT_IDL_FILE} ${JOLT_HEADER_FILE}
 	COMMENT "Building JoltPhysics.js compat webassembly"
 	VERBATIM)
+if (ENABLE_MULTI_THREADING)
+	add_custom_command(
+		OUTPUT ${OUTPUT_BASE_NAME}.wasm-compat.js APPEND
+		COMMAND ${PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/brickwright/fix-node-pthread-footer.py ${OUTPUT_BASE_NAME}.wasm-compat.js
+		DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/brickwright/fix-node-pthread-footer.py
+		VERBATIM)
+endif()
 add_custom_target(jolt-wasm-compat ALL DEPENDS ${OUTPUT_BASE_NAME}.wasm-compat.js)

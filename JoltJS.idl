@@ -216,6 +216,8 @@ enum EConstraintSubType {
 	"EConstraintSubType_RackAndPinion",
 	"EConstraintSubType_Gear",
 	"EConstraintSubType_Pulley",
+	"EConstraintSubType_GearMesh",
+	"EConstraintSubType_RackMesh",
 };
 
 enum EMotorState {
@@ -1372,6 +1374,7 @@ interface DistanceConstraint {
 	[Ref] SpringSettings GetLimitsSpringSettings();
 	void SetLimitsSpringSettings([Const, Ref] SpringSettings inSettings);
 	float GetTotalLambdaPosition();
+	float GetLastVelocityImpulse();
 };
 
 DistanceConstraint implements TwoBodyConstraint;
@@ -1410,6 +1413,7 @@ interface HingeConstraintSettings {
 	attribute float mLimitsMax;
 	[Value] attribute SpringSettings mLimitsSpringSettings;
 	attribute float mMaxFrictionTorque;
+	attribute float mReflectedRotorInertia;
 	[Value] attribute MotorSettings mMotorSettings;
 };
 
@@ -1443,6 +1447,10 @@ interface HingeConstraint {
 	[Value] Vector2 GetTotalLambdaRotation();
 	float GetTotalLambdaRotationLimits();
 	float GetTotalLambdaMotor();
+	boolean SetReflectedRotorInertia(float inInertia);
+	float GetReflectedRotorInertia();
+	float GetRotorAngularVelocity();
+	float GetTotalLambdaRotor();
 };
 
 HingeConstraint implements TwoBodyConstraint;
@@ -1757,6 +1765,53 @@ interface RackAndPinionConstraint {
 
 RackAndPinionConstraint implements TwoBodyConstraint;
 
+// Brickwright fork addition (see BRICKWRIGHT.md): a gear mesh as a tooth contact at the pitch point
+interface GearMeshConstraintSettings {
+	void GearMeshConstraintSettings();
+
+	attribute EConstraintSpace mSpace;
+	[Value] attribute RVec3 mPoint1;
+	[Value] attribute Vec3 mHingeAxis1;
+	[Value] attribute RVec3 mPoint2;
+	[Value] attribute Vec3 mHingeAxis2;
+	[Value] attribute RVec3 mContactPoint;
+	attribute float mRatio;
+};
+
+GearMeshConstraintSettings implements TwoBodyConstraintSettings;
+
+interface GearMeshConstraint {
+	void SetConstraints([Const] Constraint inGear1, [Const] Constraint inGear2);
+	float GetRatio();
+	[Value] RVec3 GetContactPoint();
+	[Value] Vec3 GetContactNormal();
+	float GetPositionError();
+	float GetTotalLambda();
+};
+
+GearMeshConstraint implements TwoBodyConstraint;
+
+// Brickwright fork addition (see BRICKWRIGHT.md): a rack and pinion relative to the frames that carry them
+interface RackMeshConstraintSettings {
+	void RackMeshConstraintSettings();
+
+	attribute EConstraintSpace mSpace;
+	[Value] attribute Vec3 mHingeAxis;
+	[Value] attribute Vec3 mSliderAxis;
+	attribute float mRatio;
+};
+
+RackMeshConstraintSettings implements TwoBodyConstraintSettings;
+
+interface RackMeshConstraint {
+	void SetConstraints([Const] Constraint inPinion, [Const] Constraint inRack);
+	float GetRatio();
+	float GetPositionError();
+	float GetTotalLambda();
+};
+
+RackMeshConstraint implements TwoBodyConstraint;
+
 interface BodyID {
 	void BodyID();
 	void BodyID(unsigned long inIndexAndSequenceNumber);
@@ -2040,6 +2095,25 @@ interface StateRecorder {
 	boolean IsLastPart();
 };
 
+// Brickwright fork: restitution per material pair (JoltJS.h MaterialPairs; BRICKWRIGHT.md)
+interface MaterialPairs {
+	static void sSetRestitution(unsigned long inMaterial1, unsigned long inMaterial2, float inRestitution);
+	static float sGetRestitution(unsigned long inMaterial1, unsigned long inMaterial2);
+	static void sClear();
+	static void sInstall(PhysicsSystem inSystem);
+};
+
+// Brickwright fork: collision filtered part by part between two bodies, in C++ (JoltJS.h PartPairSimShapeFilter; BRICKWRIGHT.md)
+interface PartPairSimShapeFilter {
+	void PartPairSimShapeFilter();
+	void SetColliderPart([Const, Ref] BodyID inBody, unsigned long inCollider, unsigned long inPart);
+	void AddBodyPair([Const, Ref] BodyID inBody1, [Const, Ref] BodyID inBody2, boolean inCollideList);
+	void AddPartPair([Const, Ref] BodyID inBody1, [Const, Ref] BodyID inBody2, unsigned long inPart1, unsigned long inPart2);
+	void Clear();
+};
+
+PartPairSimShapeFilter implements SimShapeFilter;
+
 interface StateRecorderEm {
 };
 
@@ -2100,7 +2174,6 @@ interface PhysicsSettings {
 	attribute float mMinVelocityForRestitution;
 	attribute float mTimeBeforeSleep;
 	attribute float mPointVelocitySleepThreshold;
-	attribute boolean mDeterministicSimulation;
 	attribute boolean mConstraintWarmStart;
 	attribute boolean mUseBodyPairContactCache;
 	attribute boolean mUseManifoldReduction;
@@ -2644,6 +2717,10 @@ interface BodyIDVector {
 };
 
 interface PhysicsSystem {
+	// Explicit source/surface role; default empty. Configure only in an externally
+	// serialized idle world. Session configuration is not part of SaveState.
+	boolean SetSimInternalEdgeRemovalPair([Const, Ref] BodyID inShape1, [Const, Ref] BodyID inShape2, boolean inEnable);
+	boolean ClearSimInternalEdgeRemovalPairs();
 	void SetGravity([Const, Ref] Vec3 inGravity);
 	[Value] Vec3 GetGravity();
 	[Const, Ref] PhysicsSettings GetPhysicsSettings();
