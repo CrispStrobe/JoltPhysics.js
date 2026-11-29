@@ -21,10 +21,10 @@ class LinkDependencies(unittest.TestCase):
     def exercise(self, generator, remove_dependencies=False):
         blocks = [match.group(0) for match in re.finditer(
             r'add_custom_command\(\s*\n.*?\n[ \t]*VERBATIM\)', SOURCE.read_text(), re.S)
-            if 'COMMAND emcc glue.o $<TARGET_FILE:Jolt>' in match.group(0)]
+            if 'COMMAND em++ glue.o $<TARGET_FILE:Jolt>' in match.group(0)]
         self.assertEqual(len(blocks), 3, 'all JS, Wasm and compat link commands')
         if remove_dependencies:
-            blocks = [block.replace('jolt-bindings Jolt glue.o glue.js ', 'jolt-bindings ') for block in blocks]
+            blocks = [block.replace(' glue.o glue.js ', ' ').replace(' ${JOLT_TARGETS}', '') for block in blocks]
         # Keep scratch beside this checkout rather than a system temporary disk.
         with tempfile.TemporaryDirectory(prefix='link-dependency-test-', dir=SOURCE.parent.parent) as directory:
             root = Path(directory)
@@ -40,7 +40,7 @@ output.write_text(record)
 if output.name.endswith('.wasm.js'):output.with_suffix('.wasm').write_text(record)
 with Path('links.jsonl').open('a') as log:log.write(output.name+'\\n')
 ''')
-            commands = '\n'.join(block.replace('COMMAND emcc glue.o',
+            commands = '\n'.join(block.replace('COMMAND em++ glue.o',
                 'COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/link.py"') for block in blocks)
             (root / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.20)
 project(LinkDependencies LANGUAGES C)
@@ -50,7 +50,7 @@ set(OUTPUT_BASE_NAME "${CMAKE_BINARY_DIR}/jolt")
 set(JOLT_HEADER_FILE "${CMAKE_SOURCE_DIR}/header.h")
 set(JOLT_IDL_FILE "${CMAKE_SOURCE_DIR}/jolt.idl")
 set(JOLT_FRONT_MATTER_FILE "${CMAKE_SOURCE_DIR}/front.js")
-set(REPLACE_IMPORT "${CMAKE_COMMAND}" -E true)
+set(JOLT_TARGETS Jolt)
 configure_file(glue-input.o glue.o COPYONLY)
 configure_file(glue-input.js glue.js COPYONLY)
 add_custom_target(jolt-bindings DEPENDS glue.o glue.js)
