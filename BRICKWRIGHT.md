@@ -356,3 +356,35 @@ Use `brickwright/pack-bw11-simd-release.mjs` with the original
 script verifies both input hashes and ensures that the export map
 matches the base archive. Run `brickwright/verify-release-exports.mjs`
 on the unpacked output.
+
+## bw.12 CCD rebound timing
+
+A candidate returned by the 2 mm speculative search could delay a
+discrete rebound even when the second surface was 1 mm away. The
+secondary CCD touch query now uses the smaller of the penetration slop
+and speculative distance. Two supports in contact still resolve in
+the discrete solve.
+
+The release updates the single-thread scalar and SIMD compatibility
+modules used by CrispCAD and BrickWright. The other entry points and
+the TypeScript declarations are inherited byte for byte from bw.11.
+
+| Variant | JoltPhysics native revision | JoltPhysics.js producer revision |
+| --- | --- | --- |
+| Scalar compat | `278fed6fc0ee7462a37fea2a20ffb44cb368b549` | `c67783a391038612c9675567b0c6d1d517a648a3` |
+| SIMD compat | `a5e1440a07b80bcaff216ea3a88cfc64d87c5cf9` | `cd40daacebbf8228911123781270e14c38251cde` |
+
+Both modules use Emscripten 6.0.2 and the Distribution CMake build.
+Configure each producer with `BUILD_WASM_COMPAT_ONLY=ON`,
+`ENABLE_MULTI_THREADING=OFF`, the respective `ENABLE_SIMD` setting and
+`FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS` set to its exact native checkout.
+Build the `jolt-wasm-compat` target. Use these two producers to reproduce
+the qualified payloads. The release packaging checkout retains the
+bw.11 CMake configuration.
+
+Use `node brickwright/pack-bw12-ccd-release.mjs <bw.11-tarball>
+<scalar-compat-module> <simd-compat-module> <output-directory>` to verify
+the original release and both modules and package the new archive.
+The release checks exercise the unpacked archive. The rotor verifier
+accepts the corresponding `--local-native=<commit>` for packed,
+locally built modules and reports a null CI event commit for those runs.

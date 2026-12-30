@@ -18,12 +18,20 @@ const reportSchema=controls==='legacy'?'bw.relative-rotor.trace.v2':'bw.relative
 assert.ok(['built','packed'].includes(phase) && ['wasm-compat','simd.wasm-compat'].includes(flavor) && out,'explicit phase/flavor/output required');
 assert.equal(path.basename(modulePath),`jolt-physics.${flavor}.js`);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const nativeHead=readFileSync(new URL('../CMakeLists.txt',import.meta.url),'utf8').match(/GIT_TAG "([a-f0-9]{40})"/)?.[1];
-assert.match(process.env.GITHUB_SHA||'',/^[a-f0-9]{40}$/,'actual checkout identity required');
-assert.match(nativeHead||'',/^[a-f0-9]{40}$/,'actual CMake native pin required');
+const localNative=option('local-native');
+const eventHead=process.env.GITHUB_SHA||null;
+const cmakeNative=readFileSync(new URL('../CMakeLists.txt',import.meta.url),'utf8').match(/GIT_TAG "([a-f0-9]{40})"/)?.[1];
+if(localNative!==undefined){
+    assert.equal(eventHead,null,'local provenance is only for a run outside CI');
+    assert.equal(phase,'packed','local provenance is only for an externally built packed module');
+}else{
+    assert.match(eventHead||'',/^[a-f0-9]{40}$/,'actual checkout identity required');
+}
+const nativeHead=localNative??cmakeNative;
+assert.match(nativeHead||'',/^[a-f0-9]{40}$/,'native source revision required');
 const sourceHead=execFileSync('git',['rev-parse','HEAD'],{cwd:new URL('../',import.meta.url),encoding:'utf8'}).trim();
 assert.match(sourceHead,/^[a-f0-9]{40}$/);
-const identity={sourceHead,eventHead:process.env.GITHUB_SHA,nativeHead,nodeVersion:process.version,phase,flavor,
+const identity={sourceHead,eventHead,nativeHead,nodeVersion:process.version,phase,flavor,
     verifierSha256:sha(readFileSync(new URL(import.meta.url))),moduleSha256:sha(readFileSync(modulePath)),
     packageVersion:JSON.parse(readFileSync(path.join(path.dirname(path.dirname(path.resolve(modulePath))),'package.json'),'utf8')).version,
     packageSha256:phase==='packed'?sha(readFileSync(option('package'))):null};
